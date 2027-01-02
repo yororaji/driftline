@@ -50,7 +50,7 @@ func (r Runner) Run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return runDiff(r.Source, opts, stdout)
+		return runDiff(r.Source, opts, stdout, stderr)
 	case "plan", "update":
 		opts, err := parseUpdateOptions(args[1:])
 		if args[0] == "plan" || opts.Commit != "" {
