@@ -615,7 +615,7 @@ func TestAdoptInitialTargetRepositoryRejectsMissingTemplateSourceBeforeWrites(t 
 		Contract:     initialAdoptionTemplateOnlyContract(),
 		SyncManifest: initialAdoptionNoFilesSyncManifest(),
 	})
-	if err == nil || !strings.Contains(err.Error(), "source template not found in source repository") {
+	if err == nil || !strings.Contains(err.Error(), `read source template "templates/missing.txt": missing source file`) {
 		t.Fatalf("expected missing template source error, got %v", err)
 	}
 	if initialAdoptionTestPathExists(t, root, SyncManifestPath) {

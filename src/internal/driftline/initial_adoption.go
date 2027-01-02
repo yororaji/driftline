@@ -124,7 +124,7 @@ func (a initialAdoption) collectTemplates(root string) ([]initialAdoptionTemplat
 	for _, template := range missingTemplates {
 		data, err := a.opts.Source.ReadFile(a.opts.Repository, a.opts.Commit, template.sourcePath)
 		if err != nil {
-			return nil, fmt.Errorf("source template not found in source repository: %w", err)
+			return nil, fmt.Errorf("read source template %q: %w", template.sourcePath, err)
 		}
 		templates = append(templates, initialAdoptionTemplate{targetPath: template.targetPath, sourceBytes: data})
 	}

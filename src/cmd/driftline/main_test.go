@@ -157,3 +157,75 @@ func TestPinnedCLI(t *testing.T) {
 		})
 	}
 }
+
+type unavailableFileTransport struct{}
+
+func (unavailableFileTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	switch req.URL.Path {
+	case "/repos/org/repo/commits/moving":
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"sha":"` + oldSHA + `"}`))}, nil
+	case "/repos/org/repo/contents/.driftline/contract.toml":
+		contract := `version = 2
+[files.g]
+a = {path="dir/a",mode="managed"}
+seed = {path="seed.txt",mode="template"}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(contract))}, nil
+	default:
+		return &http.Response{StatusCode: 503, Status: "503 Service Unavailable", Body: io.NopCloser(strings.NewReader("private-response"))}, nil
+	}
+}
+
+func TestCLIFailureDiagnostics(t *testing.T) {
+	if os.Getenv("DRIFTLINE_FAILURE_TEST") == "1" {
+		http.DefaultTransport = unavailableFileTransport{}
+		os.Args = os.Args[3:]
+		main()
+		os.Exit(0)
+	}
+	for _, tt := range []struct {
+		command string
+		args    []string
+		want    string
+	}{
+		{"init", []string{"org/repo", "--ref", "moving"}, "read source template \"seed.txt\""},
+		{"plan", []string{"--commit", oldSHA}, "read source file \"dir/a\""},
+		{"update", nil, "inspect applied record: lstat"},
+	} {
+		t.Run(tt.command, func(t *testing.T) {
+			root := t.TempDir()
+			switch tt.command {
+			case "plan":
+				if err := os.Mkdir(filepath.Join(root, ".driftline"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, syncFile), []byte(manifest), 0644); err != nil {
+					t.Fatal(err)
+				}
+			case "update":
+				if err := os.WriteFile(filepath.Join(root, ".driftline"), nil, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := []string{"-test.run=^TestCLIFailureDiagnostics$", "--", "driftline", tt.command, "--target-dir", root}
+			cmd := exec.Command(os.Args[0], append(args, tt.args...)...)
+			cmd.Env = append(os.Environ(), "DRIFTLINE_FAILURE_TEST=1", "GITHUB_TOKEN=private-token")
+			var out, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &stderr
+			err := cmd.Run()
+			if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), tt.want) || strings.Contains(stderr.String(), "private-") {
+				t.Fatalf("%v: stderr %q", err, &stderr)
+			}
+			if tt.command != "update" && !strings.Contains(stderr.String(), "503 Service Unavailable") {
+				t.Fatalf("missing HTTP status: %s", &stderr)
+			}
+			if tt.command == "plan" {
+				var reply struct{ Status string }
+				if json.Unmarshal(out.Bytes(), &reply) != nil || reply.Status != "error" || strings.Contains(out.String(), "private-") {
+					t.Fatalf("unexpected JSON: %s", &out)
+				}
+			} else if out.Len() != 0 {
+				t.Fatalf("unexpected stdout: %s", &out)
+			}
+		})
+	}
+}
