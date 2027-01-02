@@ -21,6 +21,87 @@ const (
 	syncFile = ".driftline/sync.toml"
 )
 
+type initTransport struct {
+	offline bool
+}
+
+func (tr initTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if tr.offline {
+		panic("unexpected source access: " + req.URL.Path)
+	}
+	if req.URL.Path == "/repos/org/repo/commits/moving" {
+		body := `{"sha":"` + oldSHA + `"}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}
+	return fixtureTransport{}.RoundTrip(req)
+}
+
+func TestInitCLI(t *testing.T) {
+	if mode := os.Getenv("DRIFTLINE_INIT_TEST"); mode != "" {
+		http.DefaultTransport = initTransport{offline: mode == "offline"}
+		os.Args = os.Args[3:]
+		main()
+		os.Exit(0)
+	}
+
+	root := t.TempDir()
+	path := filepath.Join(root, syncFile)
+	mode := "fixture"
+	run := func(code int, want string, args ...string) {
+		t.Helper()
+		prefix := []string{"-test.run=^TestInitCLI$", "--", "driftline", "init", "--target-dir", root}
+		cmd := exec.Command(os.Args[0], append(prefix, args...)...)
+		cmd.Env = append(os.Environ(), "DRIFTLINE_INIT_TEST="+mode, "GITHUB_TOKEN=")
+		var out, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &stderr
+		err := cmd.Run()
+		outputOK := out.String() == want+"\n" && stderr.Len() == 0
+		if code != 0 {
+			outputOK = out.Len() == 0 && strings.Contains(stderr.String(), want)
+		}
+		if cmd.ProcessState.ExitCode() != code || !outputOK {
+			t.Fatalf("init %v: %v, stdout %q, stderr %q", args, err, &out, &stderr)
+		}
+	}
+	run(1, "verify the ref", "org/repo", "--ref", "unknown")
+	run(0, "created Sync manifest .driftline/sync.toml from org/repo@"+oldSHA, "org/repo", "--ref", "moving")
+	mode = "offline"
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unchanged = `no change: .driftline/sync.toml already initialized for org/repo (ref "moving")`
+	run(0, unchanged, "org/repo", "--ref=moving")
+	run(0, unchanged, "org/repo")
+	run(1, "omit --ref", "org/repo", "--ref", "main", "--force")
+	run(1, "use that repository", "org/other")
+	run(1, "provide a branch", "org/repo", "--ref=")
+	run(1, "owner/repo", "invalid")
+	run(1, "owner/repo")
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("manifest changed: %q, %v", after, err)
+	}
+	if current, err := os.Stat(path); err != nil || !os.SameFile(info, current) || !info.ModTime().Equal(current.ModTime()) {
+		t.Fatal("manifest rewritten")
+	}
+	if err := os.WriteFile(path, []byte("invalid["), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run(1, "repair .driftline/sync.toml", "org/repo")
+	if err := os.Rename(path, path+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".bak", path); err != nil {
+		t.Fatal(err)
+	}
+	run(1, "not a regular file", "org/repo")
+}
+
 type fixtureTransport struct{}
 
 func (fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {

@@ -110,6 +110,8 @@ Use `--ref` with `init` to preserve a branch, tag, or commit-ish by name:
 driftline init y-writings/source-repo --ref main
 ```
 
+Repeating `init` with the same Source Repository exits 0 without contacting GitHub or changing files. An omitted `--ref` keeps the ref in the existing Sync manifest. A different repository or explicit ref fails, even with `--force`.
+
 Use `--force` with `init` to adopt existing regular files at Managed file target paths into the Sync manifest:
 
 ```sh

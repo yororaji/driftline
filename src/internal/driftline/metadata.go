@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 )
 
+var ErrSyncManifestNotFound = errors.New("Sync manifest not found: " + SyncManifestPath)
+
 func ValidateSyncManifestCreation(root string) error {
 	_, err := validateSyncManifestCreation(metadataRoot(root))
 	return err
@@ -22,9 +24,6 @@ func LoadSyncManifest(root string) (SyncManifest, error) {
 	}
 
 	data, err := os.ReadFile(filepath.Join(root, SyncManifestPath))
-	if errors.Is(err, os.ErrNotExist) {
-		return SyncManifest{}, syncManifestNotFoundError()
-	}
 	if err != nil {
 		return SyncManifest{}, fmt.Errorf("read Sync manifest %s: %w", SyncManifestPath, err)
 	}
@@ -102,7 +101,7 @@ func inspectMetadataDirectory(root string, allowMissing bool) (bool, error) {
 		if allowMissing {
 			return false, nil
 		}
-		return false, syncManifestNotFoundError()
+		return false, ErrSyncManifestNotFound
 	}
 	if err != nil {
 		return false, fmt.Errorf("inspect driftline metadata directory %s: %w", MetadataDirectoryPath, err)
@@ -119,7 +118,7 @@ func inspectSyncManifest(root string, allowMissing bool) (os.FileInfo, bool, err
 		if allowMissing {
 			return nil, false, nil
 		}
-		return nil, false, syncManifestNotFoundError()
+		return nil, false, ErrSyncManifestNotFound
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("inspect Sync manifest path %s: %w", SyncManifestPath, err)
@@ -176,8 +175,4 @@ func metadataRoot(root string) string {
 		return "."
 	}
 	return root
-}
-
-func syncManifestNotFoundError() error {
-	return fmt.Errorf("Sync manifest not found: %s", SyncManifestPath)
 }

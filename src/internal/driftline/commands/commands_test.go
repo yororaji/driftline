@@ -203,13 +203,13 @@ func TestInitRefPreservesInputRef(t *testing.T) {
 	}
 }
 
-func TestInitFailsOnExistingSyncManifestBeforeSourceAccess(t *testing.T) {
+func TestInitRejectsMalformedSyncManifestBeforeSourceAccess(t *testing.T) {
 	targetDir := t.TempDir()
 	writeFile(t, targetDir, driftline.SyncManifestPath, "existing\n")
 
 	var stdout, stderr bytes.Buffer
 	err := (Runner{Source: sourceAccessFailingClient{}}).Run([]string{"init", "y-writings/source-repo", "--target-dir", targetDir}, &stdout, &stderr)
-	if err == nil || err.Error() != "Sync manifest already exists: .driftline/sync.toml" {
+	if err == nil || !strings.Contains(err.Error(), "parse Sync manifest") || !strings.Contains(err.Error(), "repair .driftline/sync.toml") {
 		t.Fatalf("expected Sync manifest error before source access, got %v", err)
 	}
 }
@@ -253,7 +253,7 @@ func TestInitRejectsUnsafeMetadataDirectoryBeforeSourceAccess(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 			err := (Runner{Source: sourceAccessFailingClient{}}).Run([]string{"init", "y-writings/source-repo", "--target-dir", targetDir}, &stdout, &stderr)
-			if err == nil || err.Error() != "driftline metadata path is not a real directory: .driftline" {
+			if err == nil || !strings.Contains(err.Error(), "driftline metadata path is not a real directory: .driftline") {
 				t.Fatalf("expected canonical metadata directory error before source access, got %v", err)
 			}
 			if strings.Contains(err.Error(), "source should not be accessed") {
@@ -320,7 +320,7 @@ func TestInitRejectsUnsafeMetadataSyncManifestBeforeSourceAccess(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 			err := (Runner{Source: sourceAccessFailingClient{}}).Run([]string{"init", "y-writings/source-repo", "--target-dir", targetDir}, &stdout, &stderr)
-			if err == nil || err.Error() != "Sync manifest path is not a regular file: .driftline/sync.toml" {
+			if err == nil || !strings.Contains(err.Error(), "Sync manifest path is not a regular file: .driftline/sync.toml") {
 				t.Fatalf("expected canonical Sync manifest error before source access, got %v", err)
 			}
 			if strings.Contains(err.Error(), "source should not be accessed") {
