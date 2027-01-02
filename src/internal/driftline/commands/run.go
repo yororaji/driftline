@@ -139,6 +139,9 @@ func parseInitOptions(args []string) (InitOptions, error) {
 		if value, ok, err := parseStringOption(args, &i, "ref"); err != nil {
 			return opts, err
 		} else if ok {
+			if err := driftline.ValidateRef(value); err != nil {
+				return opts, fmt.Errorf("%w: provide a branch, tag or commit, or omit --ref", err)
+			}
 			opts.Ref = value
 			continue
 		}
@@ -166,7 +169,7 @@ func parseInitOptions(args []string) (InitOptions, error) {
 		opts.Repository = args[i]
 	}
 	if opts.Repository == "" {
-		return opts, errors.New("repository is required")
+		return opts, errors.New("repository is required: run driftline init owner/repo")
 	}
 	return opts, nil
 }
