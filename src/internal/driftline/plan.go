@@ -304,7 +304,7 @@ func (b planBuilder) addManagedChange(plan *Plan, file resolvedManagedFile, stal
 
 	sourceBytes, err := b.opts.Source.ReadFile(b.syncManifest.Source.Repository, b.commit, file.Path)
 	if err != nil {
-		return fmt.Errorf("source file not found in source repository: %w", err)
+		return fmt.Errorf("read source file %q: %w", file.Path, err)
 	}
 	sourceHash := hashBytes(sourceBytes)
 	change := Change{

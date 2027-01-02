@@ -57,7 +57,7 @@ func TestPrintGitIgnoreDiffUsesPlannedSnapshotsInsteadOfLiveTarget(t *testing.T)
 
 			var output bytes.Buffer
 			err := printGitIgnoreDiff(
-				&output,
+				&output, os.Stderr,
 				[]byte("planned old bytes\n"),
 				[]byte("planned new bytes\n"),
 				false,
@@ -80,7 +80,7 @@ func TestPrintGitIgnoreDiffUsesPlannedSnapshotsInsteadOfLiveTarget(t *testing.T)
 
 func TestPrintGitIgnoreDiffPreservesHeaderLikeContent(t *testing.T) {
 	var output bytes.Buffer
-	err := printGitIgnoreDiff(&output, []byte("-- a/original\n"), []byte("++ b/desired\n"), false)
+	err := printGitIgnoreDiff(&output, os.Stderr, []byte("-- a/original\n"), []byte("++ b/desired\n"), false)
 	if err != nil {
 		t.Fatalf("print planned Gitignore diff: %v", err)
 	}
@@ -88,5 +88,29 @@ func TestPrintGitIgnoreDiffPreservesHeaderLikeContent(t *testing.T) {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("diff corrupted header-like content %q:\n%s", want, output.String())
 		}
+	}
+}
+
+func TestDiffKeepsGitFailureOffStdout(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho private-partial-patch\necho 'fatal: cannot read input' >&2\nexit 128\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for name, contract := range map[string]string{
+		"managed":   "[files.g]\na = {path=\"a\", mode=\"managed\"}",
+		"gitignore": "[gitignore]\nentries = [\".env\"]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, driftline.SyncManifestPath, syncManifestTOML(""))
+			client := newCommandSourceClient("main", "version = 2\n"+contract, map[string]string{"a": "content"})
+			var stdout, stderr bytes.Buffer
+			err := (Runner{Source: client}).Run([]string{"diff", "--target-dir", root}, &stdout, &stderr)
+			if err == nil || !strings.Contains(err.Error(), "exit status 128") || stderr.String() != "fatal: cannot read input\n" || stdout.Len() != 0 {
+				t.Fatalf("diff returned %v, stdout %q, stderr %q", err, &stdout, &stderr)
+			}
+		})
 	}
 }

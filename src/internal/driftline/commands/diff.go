@@ -12,7 +12,7 @@ import (
 	"github.com/yororaji/driftline/src/internal/driftline"
 )
 
-func runDiff(source driftline.SourceClient, opts TargetOptions, stdout io.Writer) error {
+func runDiff(source driftline.SourceClient, opts TargetOptions, stdout, stderr io.Writer) error {
 	plan, err := driftline.BuildPlan(driftline.PlanOptions{TargetDir: opts.TargetDir, Source: source})
 	if err != nil {
 		return err
@@ -20,7 +20,7 @@ func runDiff(source driftline.SourceClient, opts TargetOptions, stdout io.Writer
 	for _, change := range sortedChanges(plan.Changes) {
 		switch {
 		case (change.Status == driftline.StatusAdd || change.Status == driftline.StatusUpdate) && change.WritesTarget:
-			if err := printBytesDiff(stdout, change.SourceBytes, change.TargetPath, change.Status == driftline.StatusAdd); err != nil {
+			if err := printBytesDiff(stdout, stderr, change.SourceBytes, change.TargetPath, change.Status == driftline.StatusAdd); err != nil {
 				return err
 			}
 		case change.Status != driftline.StatusSynced:
@@ -29,7 +29,7 @@ func runDiff(source driftline.SourceClient, opts TargetOptions, stdout io.Writer
 	}
 	if plan.GitIgnore != nil {
 		if err := printGitIgnoreDiff(
-			stdout,
+			stdout, stderr,
 			plan.GitIgnore.OriginalBytes,
 			plan.GitIgnore.DesiredBytes,
 			plan.GitIgnore.TargetMissing,
@@ -43,7 +43,7 @@ func runDiff(source driftline.SourceClient, opts TargetOptions, stdout io.Writer
 	return nil
 }
 
-func printBytesDiff(w io.Writer, sourceBytes []byte, targetPath string, targetMissing bool) error {
+func printBytesDiff(w, stderr io.Writer, sourceBytes []byte, targetPath string, targetMissing bool) error {
 	temp, err := os.CreateTemp("", "driftline-source-*")
 	if err != nil {
 		return err
@@ -56,10 +56,10 @@ func printBytesDiff(w io.Writer, sourceBytes []byte, targetPath string, targetMi
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	return printGitDiff(w, temp.Name(), targetPath, targetMissing)
+	return printGitDiff(w, stderr, temp.Name(), targetPath, targetMissing)
 }
 
-func printGitIgnoreDiff(w io.Writer, originalBytes, desiredBytes []byte, targetMissing bool) error {
+func printGitIgnoreDiff(w, stderr io.Writer, originalBytes, desiredBytes []byte, targetMissing bool) error {
 	tempDir, err := os.MkdirTemp("", "driftline-diff-*")
 	if err != nil {
 		return err
@@ -81,21 +81,12 @@ func printGitIgnoreDiff(w io.Writer, originalBytes, desiredBytes []byte, targetM
 	}
 	cmd := exec.Command("git", "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--", left, "desired")
 	cmd.Dir = tempDir
-	data, diffErr := cmd.CombinedOutput()
-	data = relabelGitIgnoreDiff(data, targetMissing)
-	if len(data) > 0 {
-		if _, err := w.Write(data); err != nil {
-			return err
-		}
+	data, err := gitDiffOutput(cmd, stderr)
+	if err != nil {
+		return err
 	}
-	if diffErr == nil {
-		return nil
-	}
-	var exitErr *exec.ExitError
-	if errors.As(diffErr, &exitErr) && exitErr.ExitCode() == 1 {
-		return nil
-	}
-	return fmt.Errorf("run git diff: %w", diffErr)
+	_, err = w.Write(relabelGitIgnoreDiff(data, targetMissing))
+	return err
 }
 
 func relabelGitIgnoreDiff(data []byte, targetMissing bool) []byte {
@@ -133,22 +124,26 @@ func relabelGitIgnoreDiff(data []byte, targetMissing bool) []byte {
 	return output.Bytes()
 }
 
-func printGitDiff(w io.Writer, sourcePath, targetPath string, targetMissing bool) error {
+func printGitDiff(w, stderr io.Writer, sourcePath, targetPath string, targetMissing bool) error {
 	left := targetPath
 	if targetMissing {
 		left = os.DevNull
 	}
 	cmd := exec.Command("git", "diff", "--no-index", "--", left, sourcePath)
-	data, err := cmd.CombinedOutput()
-	if len(data) > 0 {
-		fmt.Fprint(w, string(data))
+	data, err := gitDiffOutput(cmd, stderr)
+	if err != nil {
+		return err
 	}
-	if err == nil {
-		return nil
-	}
+	_, err = w.Write(data)
+	return err
+}
+
+func gitDiffOutput(cmd *exec.Cmd, stderr io.Writer) ([]byte, error) {
+	cmd.Stderr = stderr
+	data, err := cmd.Output()
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-		return nil
+	if err == nil || (errors.As(err, &exitErr) && exitErr.ExitCode() == 1) {
+		return data, nil
 	}
-	return fmt.Errorf("run git diff: %w", err)
+	return nil, fmt.Errorf("run git diff: %w", err)
 }
